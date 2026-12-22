@@ -163,13 +163,17 @@ jobs:
           set -euo pipefail
           mkdir -p stage-libs
           find build-android -name 'lib*.a' -exec cp {} stage-libs/ \;
+          STATIC_ARGS=()
+          for lib in stage-libs/lib*.a; do
+            STATIC_ARGS+=(--static-lib "$lib")
+          done
           python3 scripts/package_plugin.py \
             --kind static_lib \
             --name lmflow-llama \
             --repo lmflow-ai/lmflow-llama \
             --tag "${RELEASE_TAG}" \
             --target android-arm64 \
-            --static-libs stage-libs \
+            "${STATIC_ARGS[@]}" \
             --include-dir src \
             --kernels "LlamaGenerate,PromptTemplate,PromptSource,TextStreamSink" \
             --out-dir dist
