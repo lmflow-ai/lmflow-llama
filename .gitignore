@@ -1,0 +1,14 @@
+build/
+build-*/
+dist/
+.cache/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.gguf
+*.bin
+*.jsonl
+__pycache__/
+.pytest_cache/

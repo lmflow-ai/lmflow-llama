@@ -1,0 +1,168 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      lmflow_tag:
+        description: "LMFlow release tag to download the prebuilt SDK from"
+        required: false
+        default: "v0.7.0"
+
+permissions:
+  contents: read
+
+env:
+  LMFLOW_REPO: lmflow-ai/lmflow
+  LMFLOW_TAG: ${{ github.event.inputs.lmflow_tag || 'v0.7.0' }}
+  LLAMA_CPP_TAG: b13602
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64 (LMFlow SDK + llama.cpp)
+            os: ubuntu-24.04
+            lmflow_platform: linux-x86_64
+          - name: macos-arm64 (LMFlow SDK + llama.cpp Metal)
+            os: macos-15
+            lmflow_platform: macos-arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache llama.cpp source archive
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: .cache/llama.cpp
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}
+
+      - name: Download llama.cpp source
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/llama.cpp
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+            | tar -xz -C .cache/llama.cpp --strip-components=1
+
+      - name: Download prebuilt LMFlow SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="lmflow-${LMFLOW_TAG}-${{ matrix.lmflow_platform }}.tar.gz"
+          mkdir -p .cache/lmflow-sdk
+          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+            | tar -xz -C .cache/lmflow-sdk --strip-components=1
+          .cache/lmflow-sdk/bin/lmflow --version
+
+      - name: Configure and build portable plugin + static lib + tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            EXTRA_ARGS+=(
+              -DGGML_NATIVE=OFF
+              -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
+              -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AVX_VNNI=OFF
+            )
+          else
+            EXTRA_ARGS+=(-DGGML_NATIVE=OFF)
+          fi
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/.cache/lmflow-sdk" \
+            -DLLAMA_CPP_SOURCE_DIR="$PWD/.cache/llama.cpp" \
+            "${EXTRA_ARGS[@]}"
+          cmake --build build --parallel
+
+      - name: Verify sealed Plugin ABI v3 symbol exports (zero ggml/llama leaks)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            EXPORTS=$(nm -D --defined-only build/liblmflow_llama.so | awk '{print $3}' | sort)
+          else
+            EXPORTS=$(nm -gU build/liblmflow_llama.dylib | awk '{print $3}' | sed 's/^_//' | sort)
+          fi
+          echo "$EXPORTS"
+          COUNT=$(echo "$EXPORTS" | wc -l | tr -d " ")
+          test "$COUNT" -eq 3
+
+      - name: Run C++ KernelRunner / Graph::reset() + CLI contract & pipeline CTests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build --output-on-failure -V
+
+      - name: Run reproducible --trace / --diag-dot benchmark smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 benchmarks/run_benchmark.py \
+            --cli "$PWD/.cache/lmflow-sdk/bin/lmflow" \
+            --plugin-dir "$PWD/build" \
+            --model "$PWD/build/tiny_test_model.gguf" \
+            --max-tokens 16 \
+            --out-dir build/bench_out
+
+  android-arm64-static:
+    name: android-arm64 (NDK static build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache llama.cpp source archive
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: .cache/llama.cpp
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}
+
+      - name: Download llama.cpp source
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/llama.cpp
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+            | tar -xz -C .cache/llama.cpp --strip-components=1
+
+      - name: Download prebuilt LMFlow Android arm64 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="lmflow-${LMFLOW_TAG}-android-arm64.tar.gz"
+          mkdir -p .cache/lmflow-android-sdk
+          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+            | tar -xz -C .cache/lmflow-android-sdk --strip-components=1
+
+      - name: Cross-compile liblmflow_llama_static.a for Android arm64-v8a
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME}}"
+          cmake -S . -B build-android \
+            -DCMAKE_TOOLCHAIN_FILE="${NDK}/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DANDROID_CPP_FEATURES="rtti exceptions" \
+            -DCMAKE_FIND_ROOT_PATH="$PWD/.cache/lmflow-android-sdk" \
+            -Dlmflow_DIR="$PWD/.cache/lmflow-android-sdk/lib/cmake/lmflow" \
+            -DLLAMA_CPP_SOURCE_DIR="$PWD/.cache/llama.cpp" \
+            -DLMFLOW_LLAMA_BUILD_SHARED_PLUGIN=OFF \
+            -DLMFLOW_LLAMA_BUILD_STATIC_LIB=ON \
+            -DLMFLOW_LLAMA_BUILD_TESTS=OFF \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CPU_ARM_ARCH="armv8.2-a+dotprod+fp16"
+          cmake --build build-android --target lmflow_llama_static --parallel
+          ls -lh build-android/liblmflow_llama_static.a

@@ -1,0 +1,51 @@
+# Standalone on-device LLM token-streaming pipeline using llama.cpp.
+#
+# Run with:
+#   MODEL_PATH=/path/to/model.gguf lmflow run --ui 127.0.0.1:8080 pipelines/streaming_chat.yaml
+#
+# Or override options via task parameters / editing model_path directly.
+executors:
+  - name: llm_pool
+    type: ThreadPoolExecutor
+    num_threads: 1
+
+nodes:
+  - name: prompts
+    kernel: PromptSource
+    output_ports: [prompt]
+    options:
+      prompts:
+        - "Explain edge AI pipelines in two concise sentences."
+      start_ts: 0
+      step_ts: 1000000
+
+  - name: format
+    kernel: PromptTemplate
+    input_ports: [prompt]
+    output_ports: [formatted]
+    options:
+      template: "{0}"
+
+  - name: llm
+    kernel: LlamaGenerate
+    executor: llm_pool
+    input_ports: [formatted]
+    output_ports: [tokens]
+    options:
+      model_path: "models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+      use_chat_template: true
+      system_prompt: "You are a concise on-device edge AI assistant."
+      stream_mode: token
+      max_tokens: 128
+      n_ctx: 2048
+      n_batch: 512
+      n_threads: 4
+      n_gpu_layers: -1
+      temperature: 0.0
+
+  - name: sink
+    kernel: TextStreamSink
+    input_ports: [tokens]
+    options:
+      format: text
+      print_stdout: true

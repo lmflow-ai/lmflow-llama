@@ -1,0 +1,33 @@
+# On-device Vision-Language Model (VLM) pipeline using llama.cpp + libmtmd.
+#
+# Feed a prompt Str on input_ports[0] and an RGB Buffer ([H,W,3] U8) or encoded
+# JPEG/PNG Bytes packet on input_ports[1] (with sticky_inputs if frame rate
+# differs from query rate).
+executors:
+  - name: vlm_pool
+    type: ThreadPoolExecutor
+    num_threads: 1
+
+nodes:
+  - name: vlm
+    kernel: LlamaGenerate
+    executor: vlm_pool
+    input_ports: [prompt, image]
+    output_ports: [tokens]
+    sticky_inputs:
+      - port: image
+        require_initial: true
+    options:
+      model_path: "models/smolvlm-256m-instruct-q8_0.gguf"
+      mmproj_path: "models/mmproj-smolvlm-256m-instruct-f16.gguf"
+      use_chat_template: true
+      stream_mode: token
+      max_tokens: 128
+      n_ctx: 2048
+      n_batch: 512
+      n_threads: 4
+      n_gpu_layers: -1
+      temperature: 0.0
+
+input_ports: [prompt, image]
+output_ports: [tokens]

@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.1.0)"
+        required: true
+      lmflow_tag:
+        description: "LMFlow native SDK release tag to build against"
+        required: false
+        default: "v0.8.0"
+
+permissions:
+  contents: write
+
+env:
+  LMFLOW_REPO: lmflow-ai/lmflow
+  LMFLOW_TAG: ${{ github.event.inputs.lmflow_tag || 'v0.8.0' }}
+  LLAMA_CPP_TAG: b13602
+
+jobs:
+  build:
+    name: package · ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            os: ubuntu-24.04
+            plugin_file: liblmflow_llama.so
+          - target: macos-arm64
+            os: macos-15
+            plugin_file: liblmflow_llama.dylib
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install patchelf (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y patchelf
+
+      - name: Download llama.cpp source (${{ env.LLAMA_CPP_TAG }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/llama.cpp
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+            | tar -xz -C .cache/llama.cpp --strip-components=1
+
+      - name: Download prebuilt LMFlow SDK (${{ env.LMFLOW_TAG }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="lmflow-${LMFLOW_TAG}-${{ matrix.target }}.tar.gz"
+          mkdir -p .cache/lmflow-sdk
+          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+            | tar -xz -C .cache/lmflow-sdk --strip-components=1
+          .cache/lmflow-sdk/bin/lmflow --version
+
+      - name: Configure, build, and test portable lmflow-llama
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            EXTRA_ARGS+=(
+              -DGGML_NATIVE=OFF
+              -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
+              -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AVX_VNNI=OFF
+            )
+          else
+            EXTRA_ARGS+=(-DGGML_NATIVE=OFF)
+          fi
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/.cache/lmflow-sdk" \
+            -DLLAMA_CPP_SOURCE_DIR="$PWD/.cache/llama.cpp" \
+            "${EXTRA_ARGS[@]}"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Package relocatable plugin bundle and verify
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/package_plugin.py \
+            --kind shared_plugin \
+            --name lmflow-llama \
+            --repo lmflow-ai/lmflow-llama \
+            --tag "${RELEASE_TAG}" \
+            --target "${{ matrix.target }}" \
+            --plugin-binary "build/${{ matrix.plugin_file }}" \
+            --kernels "LlamaGenerate,PromptTemplate,PromptSource,TextStreamSink" \
+            --out-dir dist
+          rm -rf .cache/llama.cpp build
+          ARCHIVE=$(ls -1 dist/*.tar.gz | head -n 1)
+          python3 scripts/package_plugin.py \
+            --verify-archive "$ARCHIVE" \
+            --verify-cli ".cache/lmflow-sdk/bin/lmflow" \
+            --kernels "LlamaGenerate,PromptTemplate,PromptSource,TextStreamSink"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  build-android:
+    name: package · android-arm64 (static)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download llama.cpp source (${{ env.LLAMA_CPP_TAG }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/llama.cpp
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+            | tar -xz -C .cache/llama.cpp --strip-components=1
+
+      - name: Download prebuilt LMFlow Android arm64 SDK (${{ env.LMFLOW_TAG }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="lmflow-${LMFLOW_TAG}-android-arm64.tar.gz"
+          mkdir -p .cache/lmflow-android-sdk
+          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+            | tar -xz -C .cache/lmflow-android-sdk --strip-components=1
+
+      - name: Cross-compile static libraries for Android arm64-v8a
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME}}"
+          cmake -S . -B build-android \
+            -DCMAKE_TOOLCHAIN_FILE="${NDK}/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DANDROID_CPP_FEATURES="rtti exceptions" \
+            -DCMAKE_FIND_ROOT_PATH="$PWD/.cache/lmflow-android-sdk" \
+            -Dlmflow_DIR="$PWD/.cache/lmflow-android-sdk/lib/cmake/lmflow" \
+            -DLLAMA_CPP_SOURCE_DIR="$PWD/.cache/llama.cpp" \
+            -DLMFLOW_LLAMA_BUILD_SHARED_PLUGIN=OFF \
+            -DLMFLOW_LLAMA_BUILD_STATIC_LIB=ON \
+            -DLMFLOW_LLAMA_BUILD_TESTS=OFF \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CPU_ARM_ARCH="armv8.2-a+dotprod+fp16"
+          cmake --build build-android --target lmflow_llama_static --parallel
+
+      - name: Package Android arm64 static library bundle
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stage-libs
+          find build-android -name 'lib*.a' -exec cp {} stage-libs/ \;
+          python3 scripts/package_plugin.py \
+            --kind static_lib \
+            --name lmflow-llama \
+            --repo lmflow-ai/lmflow-llama \
+            --tag "${RELEASE_TAG}" \
+            --target android-arm64 \
+            --static-libs stage-libs \
+            --include-dir src \
+            --kernels "LlamaGenerate,PromptTemplate,PromptSource,TextStreamSink" \
+            --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-android-arm64
+          path: dist/*.tar.gz
+
+  publish:
+    name: publish GitHub Release & SHA256SUMS.txt
+    needs: [build, build-android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C sha256sum $(ls -1 *.tar.gz | sort) > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber *.tar.gz SHA256SUMS.txt
+          else
+            gh release create "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "lmflow-llama ${RELEASE_TAG}" \
+              --notes "Prebuilt Plugin ABI v3 / Core ABI v6 bundles for lmflow-llama (llama.cpp ${LLAMA_CPP_TAG} + libmtmd statically linked, sealed symbol exports). Verified relocatable against LMFlow ${LMFLOW_TAG}." \
+              *.tar.gz SHA256SUMS.txt
+          fi

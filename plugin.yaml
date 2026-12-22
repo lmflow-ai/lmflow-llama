@@ -1,0 +1,13 @@
+name: lmflow-llama
+version: 0.1.0
+description: On-device LLM & VLM streaming inference kernels for LMFlow backed by llama.cpp + libmtmd
+plugin_abi: 3
+core_abi: 6
+upstream:
+  name: llama.cpp
+  tag: b13602
+kernels:
+  - LlamaGenerate
+  - PromptTemplate
+  - PromptSource
+  - TextStreamSink

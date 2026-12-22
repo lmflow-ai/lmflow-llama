@@ -1,0 +1,146 @@
+# LMFlow v0.8.0 Flagship Single-YAML Multimodal Assistant: See + Hear + Think
+#
+# Combines THREE independent out-of-tree LMFlow plugins in ONE declarative DAG
+# with ZERO glue code:
+#   1. SEE   (lmflow-ncnn)   : SyntheticTensorSource -> NcnnInfer -> TopKClassify
+#   2. HEAR  (lmflow-whisper): WavAudioSource -> AudioVadGate -> WhisperTranscribe
+#   3. THINK (lmflow-llama)  : PromptTemplate (sticky vision + event speech)
+#                              -> LlamaGenerate (cooperative token streaming)
+#                              -> TextStreamSink
+#
+# Install all three prebuilt plugins in one step (no build required):
+#   lmflow plugin install lmflow-ncnn
+#   lmflow plugin install lmflow-whisper
+#   lmflow plugin install lmflow-llama
+#
+# Run with live DAG inspector (open http://127.0.0.1:8080):
+#   lmflow run --ui 127.0.0.1:8080 pipelines/see_hear_think.yaml -- \
+#     ncnn_param=models/vision.ncnn.param \
+#     ncnn_bin=models/vision.ncnn.bin \
+#     wav_path=samples/jfk.wav \
+#     whisper_model=models/ggml-tiny.en.bin \
+#     llm_model=models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+#     output_path=/tmp/see_hear_think.jsonl
+executors:
+  - name: vision_pool
+    type: ThreadPoolExecutor
+    num_threads: 1
+  - name: audio_pool
+    type: ThreadPoolExecutor
+    num_threads: 2
+  - name: llm_pool
+    type: ThreadPoolExecutor
+    num_threads: 1
+
+nodes:
+  # --- SEE branch (lmflow-ncnn) ---
+  - name: camera_sim
+    kernel: SyntheticTensorSource
+    executor: vision_pool
+    output_ports: [tensors]
+    options:
+      num_frames: 6
+      channels: 3
+      height: 16
+      width: 16
+      interval_us: 33333
+      include_batch_dim: false
+
+  - name: vision_infer
+    kernel: NcnnInfer
+    executor: vision_pool
+    input_ports: [tensors]
+    output_ports: [logits]
+    options:
+      param_path: "${ncnn_param}"
+      bin_path: "${ncnn_bin}"
+      input_name: "in0"
+      output_name: "out0"
+      num_threads: 2
+      use_vulkan: false
+      vulkan_fallback_cpu: true
+
+  - name: vision_label
+    kernel: TopKClassify
+    executor: vision_pool
+    input_ports: [logits]
+    output_ports: [scene]
+    options:
+      output_path: ""
+
+  # --- HEAR branch (lmflow-whisper) ---
+  - name: mic_wav
+    kernel: WavAudioSource
+    executor: audio_pool
+    output_ports: [pcm]
+    options:
+      path: "${wav_path}"
+      chunk_ms: 500
+      repeat: 1
+      silence_between_ms: 0
+
+  - name: vad
+    kernel: AudioVadGate
+    executor: audio_pool
+    input_ports: [pcm]
+    output_ports: [speech]
+    options:
+      vad_backend: "energy"
+      mode: "gate"
+      threshold: 0.005
+      min_speech_ms: 200
+      min_silence_ms: 300
+      max_speech_ms: 15000
+      speech_pad_ms: 100
+
+  - name: asr
+    kernel: WhisperTranscribe
+    executor: audio_pool
+    input_ports: [speech]
+    output_ports: [transcript]
+    options:
+      model_path: "${whisper_model}"
+      language: "en"
+      n_threads: 2
+      max_tokens: 32
+      output_format: "text"
+
+  # --- FUSE (multi-rate join via Scheduler v2 sticky_inputs) ---
+  # Vision updates the sticky 'scene' slot asynchronously at its own cadence;
+  # each spoken transcript immediately triggers PromptTemplate without
+  # timestamp-matching stalls.
+  - name: fuse_prompt
+    kernel: PromptTemplate
+    input_ports: [transcript, scene]
+    output_ports: [prompt]
+    sticky_inputs:
+      - port: scene
+        require_initial: false
+    options:
+      template: "Visual context: {1}\nSpoken request: {0}\nAssistant:"
+      empty_fallback: "no visual frame yet"
+      skip_empty_primary: true
+
+  # --- THINK branch (lmflow-llama cooperative token streaming) ---
+  - name: llm
+    kernel: LlamaGenerate
+    executor: llm_pool
+    input_ports: [prompt]
+    output_ports: [tokens]
+    options:
+      model_path: "${llm_model}"
+      stream_mode: token
+      max_tokens: 16
+      n_ctx: 512
+      n_batch: 256
+      n_threads: 2
+      n_gpu_layers: 0
+      temperature: 0.0
+
+  - name: sink
+    kernel: TextStreamSink
+    input_ports: [tokens]
+    options:
+      path: "${output_path}"
+      format: jsonl
+      print_stdout: false
