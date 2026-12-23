@@ -91,6 +91,7 @@ if(LMFLOW_LLAMA_BUILD_SHARED_PLUGIN)
   target_link_libraries(lmflow_llama PRIVATE llama mtmd)
   target_compile_definitions(lmflow_llama PRIVATE
     LMFLOW_HAS_CONTINUE_STREAMING=${LMFLOW_HAS_CONTINUE_STREAMING_VAL}
+    LMFLOW_LLAMA_HAS_MTMD=1
   )
   target_compile_options(lmflow_llama PRIVATE ${LMFLOW_LLAMA_WARNING_FLAGS})
   if(APPLE)
@@ -114,6 +115,7 @@ if(LMFLOW_LLAMA_BUILD_STATIC_LIB)
   target_link_libraries(lmflow_llama_static PUBLIC lmflow::lmflow llama mtmd)
   target_compile_definitions(lmflow_llama_static PUBLIC
     LMFLOW_HAS_CONTINUE_STREAMING=${LMFLOW_HAS_CONTINUE_STREAMING_VAL}
+    LMFLOW_LLAMA_HAS_MTMD=1
   )
   target_compile_options(lmflow_llama_static PRIVATE ${LMFLOW_LLAMA_WARNING_FLAGS})
 endif()
@@ -128,6 +130,7 @@ if(LMFLOW_LLAMA_BUILD_TESTS)
   target_link_libraries(llama_plugin_test PRIVATE lmflow::lmflow llama mtmd)
   target_compile_definitions(llama_plugin_test PRIVATE
     LMFLOW_HAS_CONTINUE_STREAMING=${LMFLOW_HAS_CONTINUE_STREAMING_VAL}
+    LMFLOW_LLAMA_HAS_MTMD=1
   )
   target_compile_options(llama_plugin_test PRIVATE ${LMFLOW_LLAMA_WARNING_FLAGS})
 

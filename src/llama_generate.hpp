@@ -19,6 +19,8 @@
 #include "mtmd.h"
 #endif
 
+#include "gpu_buffer_bitmap.hpp"
+
 #ifndef LMFLOW_HAS_CONTINUE_STREAMING
 #define LMFLOW_HAS_CONTINUE_STREAMING 0
 #endif
@@ -108,6 +110,9 @@ inline std::string TokenToPiece(const llama_vocab* vocab, llama_token tok) {
 class LlamaGenerate : public lmflow::Kernel {
  public:
   static void GetContract(lmflow::Contract& c) {
+#if LMFLOW_LLAMA_HAS_GPU_BUFFER
+    (void)lmflow::gpu::RegisterType();
+#endif
     if (c.NumInputs() > 0) c.InputSetBuiltin(0, LMFLOW_TYPE_STR);
     if (c.NumInputs() > 1) c.InputSetAny(1);
     if (c.NumOutputs() > 0) c.OutputSetBuiltin(0, LMFLOW_TYPE_STR);
@@ -117,6 +122,9 @@ class LlamaGenerate : public lmflow::Kernel {
   ~LlamaGenerate() noexcept(false) override { FreeAll(); }
 
   lmflow::Status Initialize(lmflow::Context& cc) override {
+#if LMFLOW_LLAMA_HAS_GPU_BUFFER
+    (void)lmflow::gpu::RegisterType();
+#endif
     EnsureLlamaBackendInit();
 
     const char* model_cstr = nullptr;
@@ -465,8 +473,10 @@ class LlamaGenerate : public lmflow::Kernel {
         gen_.active = false;
         return cc.Fail("LlamaGenerate: invalid Bytes packet on input[1]");
       }
-      bmp = mtmd_helper_bitmap_init_from_buf(
-          mtmd_ctx_, static_cast<const unsigned char*>(data), len);
+      const mtmd_helper_bitmap_wrapper wrapped = mtmd_helper_bitmap_init_from_buf(
+          mtmd_ctx_, static_cast<const unsigned char*>(data), len,
+          /*placeholder=*/false, mtmd_helper_init_opt_default());
+      bmp = wrapped.bitmap;
     } else if (tid == LMFLOW_TYPE_BUFFER) {
       LMFlowBuffer bv{};
       if (!media_pkt.AsBuffer(&bv) || bv.ndim != 3 || bv.shape[2] != 3 ||
@@ -478,10 +488,37 @@ class LlamaGenerate : public lmflow::Kernel {
       const uint32_t ny = static_cast<uint32_t>(bv.shape[0]);
       const uint32_t nx = static_cast<uint32_t>(bv.shape[1]);
       bmp = mtmd_bitmap_init(nx, ny, static_cast<const unsigned char*>(bv.data));
+#if LMFLOW_LLAMA_HAS_GPU_BUFFER
+    } else if (tid == lmflow::gpu::TypeId()) {
+      const LMFlowGpuBuffer* gpu = lmflow::gpu::TryGet(media_pkt);
+      if (gpu == nullptr) {
+        gen_.active = false;
+        return cc.Fail("LlamaGenerate: invalid lmflow.gpu.Buffer packet on input[1]");
+      }
+      GpuBitmapStats gpu_stats{};
+      std::string gpu_err;
+      bmp = CreateMtmdBitmapFromGpuBuffer(*gpu, &gpu_stats, &gpu_err);
+      if (bmp == nullptr) {
+        gen_.active = false;
+        return cc.Fail(
+            ("LlamaGenerate: failed to ingest lmflow.gpu.Buffer: " + gpu_err)
+                .c_str());
+      }
+      cc.CounterAdd("LlamaGenerate.gpu_buffer_inputs", 1);
+      if (gpu_stats.direct_host_ptr) {
+        cc.CounterAdd("LlamaGenerate.gpu_buffer_direct_host_ptr", 1);
+      } else {
+        cc.CounterAdd("LlamaGenerate.gpu_buffer_host_mapped", 1);
+      }
+      if (gpu_stats.rgb_zero_copy) {
+        cc.CounterAdd("LlamaGenerate.gpu_buffer_rgb_zero_copy", 1);
+      }
+#endif
     } else {
       gen_.active = false;
       return cc.Fail(
-          "LlamaGenerate: input[1] media packet must be Bytes (JPEG/PNG/WAV) or U8 [H,W,3] Buffer");
+          "LlamaGenerate: input[1] media packet must be Bytes (JPEG/PNG/WAV), "
+          "U8 [H,W,3] Buffer, or lmflow.gpu.Buffer");
     }
 
     if (bmp == nullptr) {
