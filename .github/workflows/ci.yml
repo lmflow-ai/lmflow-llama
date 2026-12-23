@@ -9,14 +9,14 @@ on:
       lmflow_tag:
         description: "LMFlow release tag to download the prebuilt SDK from"
         required: false
-        default: "v0.8.0"
+        default: "v0.9.0"
 
 permissions:
   contents: read
 
 env:
   LMFLOW_REPO: lmflow-ai/lmflow
-  LMFLOW_TAG: ${{ github.event.inputs.lmflow_tag || 'v0.8.0' }}
+  LMFLOW_TAG: ${{ github.event.inputs.lmflow_tag || 'v0.9.0' }}
   LLAMA_CPP_TAG: b13602
 
 jobs:
@@ -53,13 +53,21 @@ jobs:
           curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
             | tar -xz -C .cache/llama.cpp --strip-components=1
 
+      - name: Cache prebuilt LMFlow SDK
+        id: cache-lmflow-sdk
+        uses: actions/cache@v4
+        with:
+          path: .cache/lmflow-sdk
+          key: lmflow-sdk-${{ matrix.lmflow_platform }}-${{ env.LMFLOW_TAG }}
+
       - name: Download prebuilt LMFlow SDK
+        if: steps.cache-lmflow-sdk.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           ASSET="lmflow-${LMFLOW_TAG}-${{ matrix.lmflow_platform }}.tar.gz"
           mkdir -p .cache/lmflow-sdk
-          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
             | tar -xz -C .cache/lmflow-sdk --strip-components=1
           .cache/lmflow-sdk/bin/lmflow --version
 
@@ -136,13 +144,21 @@ jobs:
           curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
             | tar -xz -C .cache/llama.cpp --strip-components=1
 
+      - name: Cache prebuilt LMFlow Android arm64 SDK
+        id: cache-lmflow-android
+        uses: actions/cache@v4
+        with:
+          path: .cache/lmflow-android-sdk
+          key: lmflow-sdk-android-arm64-${{ env.LMFLOW_TAG }}
+
       - name: Download prebuilt LMFlow Android arm64 SDK
+        if: steps.cache-lmflow-android.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           ASSET="lmflow-${LMFLOW_TAG}-android-arm64.tar.gz"
           mkdir -p .cache/lmflow-android-sdk
-          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
             | tar -xz -C .cache/lmflow-android-sdk --strip-components=1
 
       - name: Cross-compile liblmflow_llama_static.a for Android arm64-v8a

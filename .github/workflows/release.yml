@@ -47,21 +47,37 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y patchelf
 
+      - name: Cache llama.cpp source (${{ env.LLAMA_CPP_TAG }})
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: .cache/llama.cpp
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}
+
       - name: Download llama.cpp source (${{ env.LLAMA_CPP_TAG }})
+        if: steps.cache-llama.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p .cache/llama.cpp
-          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
             | tar -xz -C .cache/llama.cpp --strip-components=1
 
+      - name: Cache prebuilt LMFlow SDK (${{ env.LMFLOW_TAG }})
+        id: cache-lmflow-sdk
+        uses: actions/cache@v4
+        with:
+          path: .cache/lmflow-sdk
+          key: lmflow-sdk-${{ matrix.target }}-${{ env.LMFLOW_TAG }}
+
       - name: Download prebuilt LMFlow SDK (${{ env.LMFLOW_TAG }})
+        if: steps.cache-lmflow-sdk.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           ASSET="lmflow-${LMFLOW_TAG}-${{ matrix.target }}.tar.gz"
           mkdir -p .cache/lmflow-sdk
-          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
             | tar -xz -C .cache/lmflow-sdk --strip-components=1
           .cache/lmflow-sdk/bin/lmflow --version
 
@@ -120,21 +136,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache llama.cpp source (${{ env.LLAMA_CPP_TAG }})
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: .cache/llama.cpp
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}
+
       - name: Download llama.cpp source (${{ env.LLAMA_CPP_TAG }})
+        if: steps.cache-llama.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p .cache/llama.cpp
-          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
             | tar -xz -C .cache/llama.cpp --strip-components=1
 
+      - name: Cache prebuilt LMFlow Android arm64 SDK (${{ env.LMFLOW_TAG }})
+        id: cache-lmflow-android
+        uses: actions/cache@v4
+        with:
+          path: .cache/lmflow-android-sdk
+          key: lmflow-sdk-android-arm64-${{ env.LMFLOW_TAG }}
+
       - name: Download prebuilt LMFlow Android arm64 SDK (${{ env.LMFLOW_TAG }})
+        if: steps.cache-lmflow-android.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           ASSET="lmflow-${LMFLOW_TAG}-android-arm64.tar.gz"
           mkdir -p .cache/lmflow-android-sdk
-          curl -fsSL "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
             | tar -xz -C .cache/lmflow-android-sdk --strip-components=1
 
       - name: Cross-compile static libraries for Android arm64-v8a
