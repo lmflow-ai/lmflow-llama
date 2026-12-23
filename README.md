@@ -6,7 +6,7 @@ Shipped as a **Plugin ABI v3 / Core ABI v6** relocatable bundle (`liblmflow_llam
 
 ## Features
 
-- **Text LLM & VLM in one kernel (`LlamaGenerate`)**: loads any GGUF text model, plus an optional `mmproj_path` (`libmtmd`) to accept an RGB `Buffer ([H,W,3] U8)` or encoded JPEG/PNG `Bytes` packet on optional `input_ports[1]`.
+- **Text LLM & VLM in one kernel (`LlamaGenerate`)**: loads any GGUF text model, plus an optional `mmproj_path` (`libmtmd`) to accept an `lmflow.gpu.Buffer` (zero-copy `RGB8` fast path plus `BGR8`/`RGBA8`/`BGRA8`/`R8`/`RGB_F32`/`NV12`/`NV21`/`I420` from `VideoDecodeHw`, Vulkan/OpenCL bridges, or Android CameraX `AHardwareBuffer`), RGB `Buffer ([H,W,3] U8)`, or encoded JPEG/PNG `Bytes` packet on optional `input_ports[1]`.
 - **Cooperative token streaming (LMFlow v0.8.0+)**: calls `ctx.ContinueStreaming()` (`lmflow_ctx_request_continue`) so `Process()` yields one UTF-8-safe token chunk per turn for low TTFT and immediate downstream delivery (gracefully falls back to inline emission on LMFlow v0.7.x).
 - **Warm weight reuse across `Graph::reset()`**: loads GGUF + `mmproj` weights once in `Initialize()` and resets only KV cache / sampler / streaming cursor in `BeginRun()`.
 - **Structured token metadata**: monotonic timestamps (`max(prompt_ts, last_emitted_ts + 1)`) plus `request_ts`, `token_index`, `is_final`, and `finish_reason` metadata on every emitted packet.
@@ -16,7 +16,7 @@ Shipped as a **Plugin ABI v3 / Core ABI v6** relocatable bundle (`liblmflow_llam
 
 | Kernel | Inputs | Outputs | Role |
 | --- | --- | --- | --- |
-| `LlamaGenerate` | `[Str prompt, optional Buffer/Bytes image]` | `[Str token_or_reply]` | GGUF LLM / mtmd VLM inference (`stream_mode: token \| complete`) |
+| `LlamaGenerate` | `[Str prompt, optional lmflow.gpu.Buffer/Buffer/Bytes image]` | `[Str token_or_reply]` | GGUF LLM / mtmd VLM inference (`stream_mode: token \| complete`) |
 | `PromptTemplate` | `[Any...]` (1..N ports) | `[Str prompt]` | Formats `{0}`, `{1}`, ... placeholders (pairs cleanly with `sticky_inputs`) |
 | `PromptSource` | `[]` | `[Str prompt]` | Deterministic prompt source for CLI demos, benchmarks, and tests |
 | `TextStreamSink` | `[Str token]` | `[]` | Writes streamed `text` or `jsonl` output with token metadata |

@@ -1,6 +1,8 @@
 # On-device Vision-Language Model (VLM) pipeline using llama.cpp + libmtmd.
 #
-# Feed a prompt Str on input_ports[0] and an RGB Buffer ([H,W,3] U8) or encoded
+# Feed a prompt Str on input_ports[0] and an lmflow.gpu.Buffer (RGB8/BGR8/
+# RGBA8/BGRA8/R8/RGB_F32/NV12/NV21/I420 from VideoDecodeHw, Vulkan/OpenCL
+# bridges, or CameraX AHardwareBuffer), RGB Buffer ([H,W,3] U8), or encoded
 # JPEG/PNG Bytes packet on input_ports[1] (with sticky_inputs if frame rate
 # differs from query rate).
 executors:
