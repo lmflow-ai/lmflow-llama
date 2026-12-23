@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(lmflow_llama VERSION 0.2.0 LANGUAGES C CXX)
+project(lmflow_llama VERSION 0.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -92,6 +92,7 @@ if(LMFLOW_LLAMA_BUILD_SHARED_PLUGIN)
   target_compile_definitions(lmflow_llama PRIVATE
     LMFLOW_HAS_CONTINUE_STREAMING=${LMFLOW_HAS_CONTINUE_STREAMING_VAL}
     LMFLOW_LLAMA_HAS_MTMD=1
+    $<$<BOOL:${MSVC}>:NOMINMAX;_CRT_SECURE_NO_WARNINGS>
   )
   target_compile_options(lmflow_llama PRIVATE ${LMFLOW_LLAMA_WARNING_FLAGS})
   if(APPLE)
@@ -117,6 +118,9 @@ if(LMFLOW_LLAMA_BUILD_STATIC_LIB)
     LMFLOW_HAS_CONTINUE_STREAMING=${LMFLOW_HAS_CONTINUE_STREAMING_VAL}
     LMFLOW_LLAMA_HAS_MTMD=1
   )
+  target_compile_definitions(lmflow_llama_static PRIVATE
+    $<$<BOOL:${MSVC}>:NOMINMAX;_CRT_SECURE_NO_WARNINGS>
+  )
   target_compile_options(lmflow_llama_static PRIVATE ${LMFLOW_LLAMA_WARNING_FLAGS})
 endif()
 
@@ -131,8 +135,24 @@ if(LMFLOW_LLAMA_BUILD_TESTS)
   target_compile_definitions(llama_plugin_test PRIVATE
     LMFLOW_HAS_CONTINUE_STREAMING=${LMFLOW_HAS_CONTINUE_STREAMING_VAL}
     LMFLOW_LLAMA_HAS_MTMD=1
+    $<$<BOOL:${MSVC}>:NOMINMAX;_CRT_SECURE_NO_WARNINGS>
   )
   target_compile_options(llama_plugin_test PRIVATE ${LMFLOW_LLAMA_WARNING_FLAGS})
+  if(WIN32)
+    foreach(_lmflow_shared_tgt lmflow::lmflow lmflow::core)
+      if(TARGET ${_lmflow_shared_tgt})
+        get_target_property(_tgt_type ${_lmflow_shared_tgt} TYPE)
+        if(_tgt_type STREQUAL "SHARED_LIBRARY")
+          add_custom_command(TARGET llama_plugin_test POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+              "$<TARGET_FILE:${_lmflow_shared_tgt}>"
+              "$<TARGET_FILE_DIR:llama_plugin_test>"
+            COMMENT "Copying ${_lmflow_shared_tgt} DLL next to llama_plugin_test"
+          )
+        endif()
+      endif()
+    endforeach()
+  endif()
 
   set(TINY_GGUF_PATH "${CMAKE_BINARY_DIR}/tiny_test_model.gguf")
   add_custom_command(
