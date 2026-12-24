@@ -1,0 +1,128 @@
+name: macos-ci
+
+# Apple checks are isolated from PR CI to avoid shared-runner capacity stalls.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 20 * * *'
+  workflow_dispatch:
+    inputs:
+      lmflow_tag:
+        description: "LMFlow release tag to download the prebuilt SDK from"
+        required: false
+        default: "v0.9.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LMFLOW_REPO: lmflow-ai/lmflow
+  LMFLOW_TAG: ${{ github.event.inputs.lmflow_tag || 'v0.9.0' }}
+  LLAMA_CPP_TAG: b13602
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64 (LMFlow SDK + llama.cpp Metal)
+            os: macos-15
+            lmflow_platform: macos-arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache llama.cpp source archive
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: .cache/llama.cpp
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}
+
+      - name: Download llama.cpp source
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/llama.cpp
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+            | tar -xz -C .cache/llama.cpp --strip-components=1
+
+      - name: Cache prebuilt LMFlow SDK
+        id: cache-lmflow-sdk
+        uses: actions/cache@v4
+        with:
+          path: .cache/lmflow-sdk
+          key: lmflow-sdk-${{ matrix.lmflow_platform }}-${{ env.LMFLOW_TAG }}
+
+      - name: Download prebuilt LMFlow SDK
+        if: steps.cache-lmflow-sdk.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="lmflow-${LMFLOW_TAG}-${{ matrix.lmflow_platform }}.tar.gz"
+          mkdir -p .cache/lmflow-sdk
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/${LMFLOW_REPO}/releases/download/${LMFLOW_TAG}/${ASSET}" \
+            | tar -xz -C .cache/lmflow-sdk --strip-components=1
+          .cache/lmflow-sdk/bin/lmflow --version
+
+      - name: Configure and build portable plugin + static lib + tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            EXTRA_ARGS+=(
+              -DGGML_NATIVE=OFF
+              -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
+              -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AVX_VNNI=OFF
+            )
+          else
+            EXTRA_ARGS+=(-DGGML_NATIVE=OFF)
+          fi
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/.cache/lmflow-sdk" \
+            -DLLAMA_CPP_SOURCE_DIR="$PWD/.cache/llama.cpp" \
+            "${EXTRA_ARGS[@]}"
+          cmake --build build --parallel
+
+      - name: Verify sealed Plugin ABI v3 symbol exports (zero ggml/llama leaks)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            EXPORTS=$(nm -D --defined-only build/liblmflow_llama.so | awk '{print $3}' | sort)
+          else
+            EXPORTS=$(nm -gU build/liblmflow_llama.dylib | awk '{print $3}' | sed 's/^_//' | sort)
+          fi
+          echo "$EXPORTS"
+          COUNT=$(echo "$EXPORTS" | wc -l | tr -d " ")
+          test "$COUNT" -eq 3
+
+      - name: Run C++ KernelRunner / Graph::reset() + CLI contract & pipeline CTests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build --output-on-failure -V
+
+      - name: Run reproducible --trace / --diag-dot benchmark smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 benchmarks/run_benchmark.py \
+            --cli "$PWD/.cache/lmflow-sdk/bin/lmflow" \
+            --plugin-dir "$PWD/build" \
+            --model "$PWD/build/tiny_test_model.gguf" \
+            --max-tokens 16 \
+            --out-dir build/bench_out
+
