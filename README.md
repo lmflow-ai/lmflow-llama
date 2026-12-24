@@ -1,8 +1,13 @@
 # lmflow-llama
 
+[![Release](https://img.shields.io/github/v/release/lmflow-ai/lmflow-llama?style=flat-square&color=14b8a6)](https://github.com/lmflow-ai/lmflow-llama/releases)
+[![CI](https://github.com/lmflow-ai/lmflow-llama/actions/workflows/ci.yml/badge.svg)](https://github.com/lmflow-ai/lmflow-llama/actions/workflows/ci.yml)
+[![ABI](https://img.shields.io/badge/ABI-Core%20v6%20%C2%B7%20Plugin%20v3-0f172a?style=flat-square)](https://github.com/lmflow-ai/lmflow/blob/main/docs/kernel-plugins.md)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
+
 Out-of-tree **LLM & Vision-Language Model (VLM)** inference plugin for [LMFlow](https://github.com/lmflow-ai/lmflow), powered by [llama.cpp](https://github.com/ggml-org/llama.cpp) (`b13602`) + `libmtmd` (multimodal vision projector).
 
-Shipped as a **Plugin ABI v3 / Core ABI v6** relocatable bundle (`liblmflow_llama.so` / `liblmflow_llama.dylib`) with **sealed symbol exports** (exports only the 3 `lmflow_kernel_plugin_*` entry points — zero `ggml_*` symbol collisions when loaded alongside `lmflow-whisper` or other GGML plugins) plus a static library (`liblmflow_llama_static.a`) for Android arm64 / iOS embedding.
+Shipped as a **Plugin ABI v3 / Core ABI v6** relocatable bundle (`liblmflow_llama.so` / `liblmflow_llama.dylib` / `lmflow_llama.dll`) with **sealed symbol exports** (exports only the 3 `lmflow_kernel_plugin_*` entry points — zero `ggml_*` symbol collisions when loaded alongside `lmflow-whisper` or other GGML plugins) plus a static library (`liblmflow_llama_static.a`) for Android arm64 / iOS embedding.
 
 ## Features
 
@@ -21,7 +26,39 @@ Shipped as a **Plugin ABI v3 / Core ABI v6** relocatable bundle (`liblmflow_llam
 | `PromptSource` | `[]` | `[Str prompt]` | Deterministic prompt source for CLI demos, benchmarks, and tests |
 | `TextStreamSink` | `[Str token]` | `[]` | Writes streamed `text` or `jsonl` output with token metadata |
 
-## Quick Start
+### `LlamaGenerate` Options
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `model_path` | `string` | *(required)* | Path to GGUF LLM weights |
+| `mmproj_path` | `string` | `""` | Optional `libmtmd` multimodal vision projector GGUF path (enables image input on port `1`) |
+| `stream_mode` | `string` | `"token"` | `"token"` (cooperative token-by-token streaming via `ContinueStreaming()`) or `"complete"` |
+| `n_ctx` | `int` | `2048` | Context window size in tokens |
+| `n_batch` | `int` | `512` | Prompt evaluation batch size |
+| `n_threads` | `int` | `4` | CPU threads for prompt & token decode |
+| `n_gpu_layers` | `int` | `0` | Number of transformer layers offloaded to GPU (Metal / Vulkan / CUDA) |
+| `max_tokens` | `int` | `128` | Maximum generated tokens per prompt |
+| `temperature` / `top_p` / `top_k` | `f64` / `f64` / `int` | `0.0` / `0.95` / `40` | Sampling parameters (`temperature: 0.0` selects greedy decoding) |
+| `seed` | `int` | `42` | RNG seed for deterministic sampling |
+| `stop_sequences` | `string[]` | `[]` | Optional stop strings halting generation early |
+| `use_mmap` / `mmproj_use_gpu` | `bool` | `true` / `true` | Memory-map GGUF weights / offload `mmproj` vision encoder to GPU |
+
+Supporting kernel options:
+- `PromptTemplate`: `template` (default `"{0}"`), `default_empty` (`""`), `system_prompt` (`""`).
+- `PromptSource`: `prompts` (string array) or `prompt` (single string), `start_ts` (`0`), `step_ts` (`1000`).
+- `TextStreamSink`: `path` (`""`), `format` (`"jsonl"` or `"text"`), `print_stdout` (`false`).
+
+## Prebuilt Releases & Quick Start
+
+Prebuilt SHA-256 verified bundles are published on [GitHub Releases](https://github.com/lmflow-ai/lmflow-llama/releases) for **4 desktop/edge targets + Android `arm64-v8a`**:
+
+| Target | Artifact | Format |
+| --- | --- | --- |
+| `linux-x86_64` | `lmflow-llama-<tag>-linux-x86_64.tar.gz` | Shared plugin (`liblmflow_llama.so`) |
+| `linux-aarch64` | `lmflow-llama-<tag>-linux-aarch64.tar.gz` | Shared plugin (`liblmflow_llama.so`) |
+| `macos-arm64` | `lmflow-llama-<tag>-macos-arm64.tar.gz` | Shared plugin (`liblmflow_llama.dylib`, Metal enabled) |
+| `windows-x86_64` | `lmflow-llama-<tag>-windows-x86_64.zip` | Shared plugin (`lmflow_llama.dll`) |
+| `android-arm64` | `lmflow-llama-<tag>-android-arm64.tar.gz` | Static library (`liblmflow_llama_static.a`) |
 
 ### Option 1 — Install prebuilt plugin (LMFlow v0.8.0+)
 
