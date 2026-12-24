@@ -1,13 +1,39 @@
+schema_version: 1
 name: lmflow-llama
-version: 0.2.0
-description: On-device LLM & VLM streaming inference kernels for LMFlow backed by llama.cpp + libmtmd
-plugin_abi: 3
-core_abi: 6
+version: 0.2.1
+license: Apache-2.0
+repository: https://github.com/lmflow-ai/lmflow-llama
+description: On-device LLM & VLM streaming inference kernels for LMFlow backed by llama.cpp + libmtmd.
+abi:
+  core_abi_version: 6
+  plugin_abi_version: 3
+  min_lmflow_version: "0.7.0"
+library_target: lmflow_llama
+static_library_target: lmflow_llama_static
 upstream:
   name: llama.cpp
   tag: b13602
 kernels:
-  - LlamaGenerate
-  - PromptTemplate
-  - PromptSource
-  - TextStreamSink
+  - name: LlamaGenerate
+    summary: GGUF LLM and libmtmd VLM streaming inference with cooperative token streaming, LMFlowGpuBuffer VLM input, and warm Graph::reset() weight reuse.
+    inputs:
+      - { index: 0, name: prompt, type: Str, optional: false }
+      - { index: 1, name: image, type: any, optional: true }
+    outputs:
+      - { index: 0, name: token_or_reply, type: Str, optional: false }
+  - name: PromptTemplate
+    summary: Formats {0}, {1}, ... placeholders across 1..N input ports (pairs cleanly with sticky_inputs).
+    inputs:
+      - { index: 0, name: arg0, type: any, optional: false }
+    outputs:
+      - { index: 0, name: prompt, type: Str, optional: false }
+  - name: PromptSource
+    summary: Deterministic prompt source for CLI demos, benchmarks, and tests.
+    inputs: []
+    outputs:
+      - { index: 0, name: prompt, type: Str, optional: false }
+  - name: TextStreamSink
+    summary: Writes streamed text or jsonl output with token metadata.
+    inputs:
+      - { index: 0, name: token, type: Str, optional: false }
+    outputs: []
