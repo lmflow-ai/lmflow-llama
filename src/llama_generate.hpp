@@ -27,6 +27,27 @@
 
 namespace lmflow_llama {
 
+#if LMFLOW_LLAMA_HAS_MTMD
+// Prepares the multimodal prompt (prepending mtmd_default_marker() if absent)
+// and returns a fully populated mtmd_input_text referencing formatted_prompt.
+// llama.cpp's mtmd_tokenizer slices text by (text, text_len) rather than
+// strlen(text), so text_len MUST be set to formatted_prompt->size().
+inline mtmd_input_text PrepareMultimodalInputText(
+    const std::string& prompt, std::string* formatted_prompt) {
+  *formatted_prompt = prompt;
+  const char* marker = mtmd_default_marker();
+  if (formatted_prompt->find(marker) == std::string::npos) {
+    *formatted_prompt = std::string(marker) + "\n" + *formatted_prompt;
+  }
+  mtmd_input_text inp{};
+  inp.text = formatted_prompt->c_str();
+  inp.text_len = formatted_prompt->size();
+  inp.add_special = true;
+  inp.parse_special = true;
+  return inp;
+}
+#endif
+
 struct LlamaConfig {
   std::string model_path;
   std::string mmproj_path;
@@ -526,17 +547,10 @@ class LlamaGenerate : public lmflow::Kernel {
       return cc.Fail("LlamaGenerate: failed to decode multimodal bitmap");
     }
 
-    std::string mm_prompt = prompt;
-    const char* marker = mtmd_default_marker();
-    if (mm_prompt.find(marker) == std::string::npos) {
-      mm_prompt = std::string(marker) + "\n" + mm_prompt;
-    }
+    std::string mm_prompt;
+    const mtmd_input_text inp = PrepareMultimodalInputText(prompt, &mm_prompt);
 
     mtmd_input_chunks* chunks = mtmd_input_chunks_init();
-    mtmd_input_text inp{};
-    inp.text = mm_prompt.c_str();
-    inp.add_special = true;
-    inp.parse_special = true;
 
     const mtmd_bitmap* bitmaps[1] = {bmp};
     const int32_t tok_rc = mtmd_tokenize(mtmd_ctx_, chunks, &inp, bitmaps, 1);

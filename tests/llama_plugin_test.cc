@@ -298,6 +298,41 @@ void TestMissingModelRejected() {
   CHECK(runner.shutdown().ok());
 }
 
+#if LMFLOW_LLAMA_HAS_MTMD
+void TestMtmdInputTextPreparation() {
+  std::printf("[TEST] mtmd_input_text preparation (text_len + default media marker)\n");
+  const std::string marker = mtmd_default_marker();
+  CHECK(!marker.empty());
+
+  // 1) Plain prompt without marker gets default marker prepended and non-zero text_len.
+  {
+    std::string formatted;
+    const mtmd_input_text inp =
+        lmflow_llama::PrepareMultimodalInputText("describe the desk", &formatted);
+    CHECK(formatted == marker + "\ndescribe the desk");
+    CHECK(inp.text == formatted.c_str());
+    CHECK(inp.text_len == formatted.size());
+    CHECK(inp.text_len > 0);
+    CHECK(inp.add_special);
+    CHECK(inp.parse_special);
+    CHECK(std::string(inp.text, inp.text_len).find(marker) != std::string::npos);
+  }
+
+  // 2) Prompt already containing the marker preserves it without duplication.
+  {
+    const std::string raw = "<|im_start|>User:" + marker + "hello<end_of_utterance>";
+    std::string formatted;
+    const mtmd_input_text inp =
+        lmflow_llama::PrepareMultimodalInputText(raw, &formatted);
+    CHECK(formatted == raw);
+    CHECK(inp.text == formatted.c_str());
+    CHECK(inp.text_len == raw.size());
+    CHECK(inp.add_special);
+    CHECK(inp.parse_special);
+  }
+}
+#endif
+
 #if LMFLOW_LLAMA_HAS_GPU_BUFFER && LMFLOW_LLAMA_HAS_MTMD
 struct MockGpuOwner {
   std::vector<unsigned char> bytes;
@@ -627,6 +662,9 @@ int main(int argc, char** argv) {
   const std::string model_path = argv[1];
 
   TestMissingModelRejected();
+#if LMFLOW_LLAMA_HAS_MTMD
+  TestMtmdInputTextPreparation();
+#endif
   TestPromptTemplateMultimodal();
   TestKernelRunnerTokenStreaming(model_path);
   TestCompleteModeAndReset(model_path);
