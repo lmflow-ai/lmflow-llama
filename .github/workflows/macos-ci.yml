@@ -12,7 +12,7 @@ on:
       lmflow_tag:
         description: "LMFlow release tag to download the prebuilt SDK from"
         required: false
-        default: "v0.9.0"
+        default: "v0.10.0"
 
 permissions:
   contents: read
@@ -23,8 +23,10 @@ concurrency:
 
 env:
   LMFLOW_REPO: lmflow-ai/lmflow
-  LMFLOW_TAG: ${{ github.event.inputs.lmflow_tag || 'v0.9.0' }}
+  LMFLOW_TAG: ${{ github.event.inputs.lmflow_tag || 'v0.10.0' }}
   LLAMA_CPP_TAG: b13602
+  PLUGIN_KERNELS: "LlamaGenerate,PromptTemplate,PromptSource,TextStreamSink"
+  CI_PACKAGE_TAG: "v0.0.0-ci"
 
 jobs:
   build-and-test:
@@ -54,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .cache/llama.cpp
-          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
+          curl -fsSL --retry 5 --retry-delay 3 "https://github.com/ggml-org/llama.cpp/archive/refs/tags/${LLAMA_CPP_TAG}.tar.gz" \
             | tar -xz -C .cache/llama.cpp --strip-components=1
 
       - name: Cache prebuilt LMFlow SDK
@@ -79,32 +81,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          EXTRA_ARGS=()
-          if [ "${RUNNER_OS}" = "Linux" ]; then
-            EXTRA_ARGS+=(
-              -DGGML_NATIVE=OFF
-              -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
-              -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AVX_VNNI=OFF
-            )
-          else
-            EXTRA_ARGS+=(-DGGML_NATIVE=OFF)
-          fi
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PWD/.cache/lmflow-sdk" \
             -DLLAMA_CPP_SOURCE_DIR="$PWD/.cache/llama.cpp" \
-            "${EXTRA_ARGS[@]}"
+            -DGGML_NATIVE=OFF
           cmake --build build --parallel
 
       - name: Verify sealed Plugin ABI v3 symbol exports (zero ggml/llama leaks)
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${RUNNER_OS}" = "Linux" ]; then
-            EXPORTS=$(nm -D --defined-only build/liblmflow_llama.so | awk '{print $3}' | sort)
-          else
-            EXPORTS=$(nm -gU build/liblmflow_llama.dylib | awk '{print $3}' | sed 's/^_//' | sort)
-          fi
+          EXPORTS=$(nm -gU build/liblmflow_llama.dylib | awk '{print $3}' | sed 's/^_//' | sort)
           echo "$EXPORTS"
           COUNT=$(echo "$EXPORTS" | wc -l | tr -d " ")
           test "$COUNT" -eq 3
@@ -126,3 +114,24 @@ jobs:
             --max-tokens 16 \
             --out-dir build/bench_out
 
+      - name: Package relocatable plugin bundle and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'if [ -d .cache/llama.cpp.hidden ]; then mv .cache/llama.cpp.hidden .cache/llama.cpp; fi' EXIT
+          python3 scripts/package_plugin.py \
+            --kind shared_plugin \
+            --name lmflow-llama \
+            --repo lmflow-ai/lmflow-llama \
+            --tag "${CI_PACKAGE_TAG}" \
+            --target "${{ matrix.lmflow_platform }}" \
+            --plugin-binary "build/liblmflow_llama.dylib" \
+            --kernels "${PLUGIN_KERNELS}" \
+            --out-dir dist
+          mv .cache/llama.cpp .cache/llama.cpp.hidden
+          rm -rf build
+          ARCHIVE=$(ls -1 dist/*.tar.gz | head -n 1)
+          python3 scripts/package_plugin.py \
+            --verify-archive "$ARCHIVE" \
+            --verify-cli ".cache/lmflow-sdk/bin/lmflow" \
+            --kernels "${PLUGIN_KERNELS}"
