@@ -1,6 +1,6 @@
 schema_version: 1
 name: lmflow-llama
-version: 0.2.1
+version: 0.2.2
 license: Apache-2.0
 repository: https://github.com/lmflow-ai/lmflow-llama
 description: On-device LLM & VLM streaming inference kernels for LMFlow backed by llama.cpp + libmtmd.
